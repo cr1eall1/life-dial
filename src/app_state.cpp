@@ -2,6 +2,7 @@
 #include "net/table_sync.h"
 #include "net/sync_protocol.h"
 #include "life_history.h"
+#include "turns.h"
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -45,6 +46,8 @@ void app_state_reset_game(uint8_t player_count, int16_t starting_life) {
         }
     }
     life_history_clear(starting_life);
+    /* Turn tracking and triggers belong to a game too. */
+    turns_reset(g_game);
 }
 
 void app_state_adjust_life(uint8_t player_idx, int16_t delta) {

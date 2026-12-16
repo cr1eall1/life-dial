@@ -25,6 +25,8 @@ typedef enum {
     SCREEN_BRIGHTNESS,
     SCREEN_DICE,
     SCREEN_COUNTERS,
+    SCREEN_TURNS,
+    SCREEN_TRIGGERS,
 } app_screen_t;
 
 typedef struct {

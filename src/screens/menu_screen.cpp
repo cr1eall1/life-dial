@@ -3,6 +3,7 @@
 #include "setup_screen.h"
 #include "dice_overlay.h"
 #include "dice_screen.h"
+#include "turns_screen.h"
 #include "../ui/theme.h"
 #include "../ui/nav_home.h"
 #include "../app_state.h"
@@ -111,6 +112,15 @@ static void dice_btn_cb(lv_event_t *e) {
     dice_overlay_open();
 #endif
 }
+
+#if defined(BOARD_WAVESHARE_S3)
+static void turns_btn_cb(lv_event_t *e) {
+    (void)e;
+    /* Plain load: menu_screen_destroy() deletes this screen itself. */
+    turns_screen_create(LV_SCR_LOAD_ANIM_NONE);
+    menu_screen_destroy();
+}
+#endif
 
 static void random_first_btn_cb(lv_event_t *e) {
     (void)e;
@@ -374,6 +384,9 @@ void menu_screen_create() {
     if (table_sync_role() != SYNC_ROLE_JOINER) {
         action_button(s_screen, "New Game", new_game_btn_cb);
     }
+#if defined(BOARD_WAVESHARE_S3)
+    action_button(s_screen, "Turns & Triggers", turns_btn_cb);
+#endif
     action_button(s_screen, "Roll d20", dice_btn_cb);
 
     action_button(s_screen, "Random First Player", random_first_btn_cb);

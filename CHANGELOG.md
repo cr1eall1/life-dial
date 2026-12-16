@@ -1,5 +1,17 @@
 # Changelog
 
+## Fork: turns, triggers and saved games (Waveshare knob)
+
+- Turn tracker: hold the life disc ~1 s to pass the turn; tap the toast to
+  undo. Turns screen for players at the table, who goes first, knocked-out
+  opponents, start/pass/undo/stop.
+- Per-turn life triggers (upkeep / end step, yours or each player's,
+  self / each opponent / active player / everyone, drains, limited
+  durations) with presets and an on-dial editor. Same rules as the
+  erikwallen.com web counter; host-side checks in `tools/turns_test/`.
+- The game is saved to flash and restored at boot.
+- Haptic feedback through the board's DRV2605 vibration driver.
+
 ## v1.1.0 — Web flasher
 
 - Added a browser-based flasher (`docs/`, served via GitHub Pages at

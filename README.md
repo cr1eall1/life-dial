@@ -20,6 +20,58 @@ device exists) live entirely in `boards/board_config.h` and
 `src/input_driver.*`; the screens in `src/screens/` don't know or care
 which board they're running on.
 
+## This fork: turns, triggers and saved games (Waveshare knob)
+
+This fork (cr1eall1/life-dial) adds a turn tracker with per-turn life
+triggers to the Waveshare knob, for Commander games where some card
+changes life every upkeep or end step. The rules match the web counter on
+erikwallen.com (`public/magic/life/engine.js` there): the C++ port is
+`src/turns.*`, checked by `tools/turns_test/`.
+
+On the life screen:
+
+- **Hold the life disc for about a second** to pass the turn. The
+  active player's end-step triggers fire, the turn moves to the next
+  player still in, and that player's upkeep triggers fire. The dial
+  clicks at 0.4 s so you know the hold registered, then double-clicks
+  (plus a buzz if any trigger fired) when the turn passes.
+- A toast at the top says whose turn it is. If a trigger changed an
+  opponent's life, it shows that change too (e.g. `OPP 1 -2`), since the
+  opponent tracks their own life. **Tap the toast to undo** the pass.
+  Undo gives back only the life the triggers moved, so dial turns made
+  since then stay.
+- The title over the life total shows `TURN 4: YOU` / `TURN 4: OPP 1`
+  once turns have started (`LIFE` before that).
+- Before turns start, holding the disc opens the **Turns** screen. It's
+  also in the menu (swipe down) under **Turns & Triggers**.
+
+The Turns screen has START / PASS TURN, UNDO, TRIGGERS, the number of
+PLAYERS at the table (2-4; this dial is YOU and the rest are OPP 1-3), who
+goes FIRST, and for 3-4 players an IN/OUT switch per opponent, so turn
+order skips anyone knocked out. Tap a row to select it, then turn the knob
+(or tap it again) to change it. HOLD TO STOP stops tracking turns (undo
+brings it back).
+
+TRIGGERS lists this game's triggers: tap one to edit it, hold to switch it
+on or off, **+ ADD** for a new one. The editor starts from a preset (turn
+the knob on PRESET): lose 1 on my upkeep, gain 1, drain 1 at my end step,
+opponents lose 1, Sulfuric Vortex (2 to whoever's upkeep it is), everyone
+loses 1, gain 2 at my end step. Then adjust WHOSE CARD (you or an
+opponent), WHEN (your/their upkeep or end step, or each player's), WHO it
+hits (the card's owner, each opponent, whose turn it is, everyone), the
+AMOUNT, OWNER GAINS IT BACK (for drains), and LASTS (always, or a number
+of firings, after which it switches itself off). SAVE keeps it; swiping
+cancels.
+
+The game (life, counters, turn, triggers) is saved to flash a couple of
+seconds after it stops changing, and restored when the dial turns back
+on. New Game clears the turn and the triggers.
+
+Haptics use the board's DRV2605 vibration driver, which shares the touch
+I2C bus (see `src/haptic.*`). Two-dial sync of turns and triggers isn't
+built yet: on this board table sync is off, and each dial tracks its own
+player.
+
 ## Hardware you'll need
 
 Per player (or per device you want at the table — table sync links any

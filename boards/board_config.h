@@ -211,6 +211,14 @@
     #define PIN_TOUCH_RST       10
     #define TOUCH_I2C_ADDR      0x15
 
+    /* Vibration motor driver (DRV2605). Per Waveshare's schematic it shares
+     * the touch I2C bus (HAPTIC_SDA = TP_SDA, HAPTIC_SCL = TP_SCL), its EN
+     * pin is tied to 3V3 and TRIG to GND, so it needs no GPIOs of its own.
+     * 0x5A is the DRV2605's fixed address. */
+    #define BOARD_HAS_HAPTIC    1
+    #define HAPTIC_I2C_PORT     0     /* the same port LovyanGFX opens for touch */
+    #define HAPTIC_I2C_ADDR     0x5A
+
     /* Rotary encoder; this board's encoder has no push-switch contact. */
     #define PIN_ENCODER_A       8
     #define PIN_ENCODER_B       7
@@ -235,4 +243,7 @@
 #endif
 #ifndef BOARD_IDLE_DIM
     #define BOARD_IDLE_DIM 0
+#endif
+#ifndef BOARD_HAS_HAPTIC
+    #define BOARD_HAS_HAPTIC 0
 #endif

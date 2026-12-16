@@ -11,6 +11,8 @@
 #include "led_driver.h"
 #include "backlight.h"
 #include "battery.h"
+#include "haptic.h"
+#include "game_save.h"
 #include "net/table_sync.h"
 #include "screens/counter_screen.h"
 #include "screens/setup_screen.h"
@@ -48,6 +50,9 @@ void setup() {
 
     Serial.println("[boot] input_driver_init()...");
     input_driver_init();
+
+    /* Shares the touch I2C bus, so after display/input init. */
+    haptic_init();
 
     Serial.println("[boot] led_driver_init()...");
     led_driver_init();
@@ -87,6 +92,8 @@ void setup() {
     }
 
 #if defined(BOARD_WAVESHARE_S3)
+    /* Pick the game back up where it was before the dial turned off. */
+    if (game_save_restore()) Serial.println("[boot] resumed the saved game");
     Serial.println("[boot] counter_screen_create()...");
     counter_screen_create();
 #else
@@ -105,6 +112,9 @@ void loop() {
 #endif
     backlight_poll();
     battery_poll();
+#if defined(BOARD_WAVESHARE_S3)
+    game_save_poll();
+#endif
 
     /* Once-a-second heartbeat so a monitor opened late still confirms the
      * firmware is alive and looping, not just silently crashed. */

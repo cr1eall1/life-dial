@@ -6,12 +6,16 @@
 #include "theme_picker_screen.h"
 #include "brightness_screen.h"
 #include "counters_screen.h"
+#include "turns_screen.h"
 #include "../life_history.h"
 #include "../ui/theme.h"
 #include "../ui/nav_home.h"
 #include "../app_state.h"
 #include "../input_driver.h"
 #include "../led_driver.h"
+#include "../turns.h"
+#include "../haptic.h"
+#include "../ui/dial_ui.h"
 #include "board_config.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -63,6 +67,20 @@ static lv_obj_t *s_watermark = nullptr;
 static lv_timer_t *s_delta_timer = nullptr;
 static int16_t s_last_life = 0;
 static int16_t s_delta_accum = 0;
+
+/* After a long-press passes the turn: who's up, any change an opponent
+ * needs to make on their own dial, and tap-to-undo. */
+#define TURN_TOAST_MS 4000
+/* Passing the turn takes a deliberate hold: LVGL's long press (0.4 s)
+ * gives a light click, then this many 100 ms repeats (about 1 s in all). */
+#define PASS_HOLD_REPEATS 6
+static uint8_t s_hold_repeats = 0;
+static bool s_hold_done = false;
+static lv_obj_t *s_toast = nullptr;
+static lv_obj_t *s_toast_l1 = nullptr;
+static lv_obj_t *s_toast_l2 = nullptr;
+static lv_obj_t *s_toast_l3 = nullptr;
+static lv_timer_t *s_toast_timer = nullptr;
 
 static bool hero_mode() {
     return g_game.player_count == 1 && s_ring != nullptr;
@@ -140,7 +158,70 @@ static const lv_img_dsc_t *ring_texture() {
     return &s_ring_img;
 }
 
+/* "LIFE" until turns start, then "TURN 4: YOU" / "TURN 4: OPP 1". */
+static void hero_update_turn_title() {
+    if (!s_hero_title) return;
+    if (!turns_started()) {
+        lv_label_set_text(s_hero_title, "LIFE");
+        lv_obj_set_style_text_letter_space(s_hero_title, 6, 0);
+        lv_obj_set_style_text_color(s_hero_title, theme_accent(), 0);
+        lv_obj_set_style_text_opa(s_hero_title, LV_OPA_COVER, 0);
+        return;
+    }
+    char who[8], buf[24];
+    turns_seat_name(g_game, g_turns.active, who, sizeof(who));
+    snprintf(buf, sizeof(buf), "TURN %u: %s", (unsigned)g_turns.number, who);
+    lv_label_set_text(s_hero_title, buf);
+    lv_obj_set_style_text_letter_space(s_hero_title, 1, 0);
+    bool mine = (g_turns.active == 0);
+    lv_obj_set_style_text_color(s_hero_title, mine ? theme_accent() : THEME_LIFE_TEXT, 0);
+    lv_obj_set_style_text_opa(s_hero_title, mine ? LV_OPA_COVER : LV_OPA_70, 0);
+}
+
+static void hero_hide_toast() {
+    if (s_toast) lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
+    if (s_toast_timer) lv_timer_pause(s_toast_timer);
+}
+
+static void hero_toast_timer_cb(lv_timer_t *t) {
+    (void)t;
+    hero_hide_toast();
+}
+
+static void hero_show_toast(const turn_report_t &r) {
+    if (!s_toast) return;
+    char who[8], buf[48];
+    if (g_turns.active == 0) {
+        snprintf(buf, sizeof(buf), "YOUR TURN");
+    } else {
+        turns_seat_name(g_game, g_turns.active, who, sizeof(who));
+        snprintf(buf, sizeof(buf), "%s'S TURN", who);
+    }
+    lv_label_set_text(s_toast_l1, buf);
+
+    /* Changes for opponents this dial doesn't track: they apply them. */
+    turn_report_t theirs = r;
+    for (uint8_t i = 0; i < TURN_MAX_SEATS; i++) {
+        if (turns_seat_tracked(g_game, i)) theirs.seat_delta[i] = 0;
+    }
+    turns_describe_report(g_game, theirs, buf, sizeof(buf));
+    if (buf[0]) {
+        lv_label_set_text(s_toast_l2, buf);
+        lv_obj_set_style_text_color(s_toast_l2, THEME_LIFE_HURT, 0);
+        lv_label_set_text(s_toast_l3, "TAP TO UNDO");
+    } else {
+        lv_label_set_text(s_toast_l2, "TAP TO UNDO");
+        lv_obj_set_style_text_color(s_toast_l2, THEME_LIFE_TEXT, 0);
+        lv_label_set_text(s_toast_l3, "");
+    }
+    lv_obj_clear_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
+    if (!s_toast_timer) s_toast_timer = lv_timer_create(hero_toast_timer_cb, TURN_TOAST_MS, nullptr);
+    lv_timer_reset(s_toast_timer);
+    lv_timer_resume(s_toast_timer);
+}
+
 static void hero_update(int16_t life) {
+    hero_update_turn_title();
     lv_color_t c = hero_life_color(life);
     int16_t start = g_game.starting_life > 0 ? g_game.starting_life : DEFAULT_START_LIFE;
 
@@ -179,7 +260,6 @@ static void hero_apply_theme() {
         lv_obj_set_style_bg_color(s_hero_disc, theme_bg_top(), 0);
         lv_obj_set_style_bg_grad_color(s_hero_disc, theme_bg_bottom(), 0);
     }
-    if (s_hero_title) lv_obj_set_style_text_color(s_hero_title, theme_accent(), 0);
     if (s_watermark) {
         const char *glyph = theme_watermark();
         if (glyph) {
@@ -287,9 +367,58 @@ static void player_select_cb(lv_event_t *e) {
 }
 #endif
 
+#if defined(BOARD_WAVESHARE_S3)
+/* Holding the life disc passes the turn (end-step and upkeep triggers
+ * fire). Before turns have started it opens the turns screen instead, to
+ * pick the table size and who goes first. */
+static void hero_pass_turn() {
+    if (!turns_started()) {
+        turns_screen_create();
+        counter_screen_release();
+        return;
+    }
+    turn_report_t r;
+    turns_pass(g_game, &r);
+    counter_screen_refresh();   /* the +/- badge shows and logs this dial's change */
+    if (r.fired) haptic_play2(HAPTIC_DOUBLE_CLICK, HAPTIC_BUZZ);
+    else haptic_play(HAPTIC_DOUBLE_CLICK);
+    hero_show_toast(r);
+}
+
+static void hero_toast_tap_cb(lv_event_t *e) {
+    (void)e;
+    if (!s_screen || dial_was_swipe()) return;
+    turn_report_t r;
+    if (turns_undo(g_game, &r)) {
+        counter_screen_refresh();
+        haptic_play(HAPTIC_CLICK);
+    }
+    hero_hide_toast();
+}
+#endif
+
+#if defined(BOARD_WAVESHARE_S3)
+static void hero_hold_cb(lv_event_t *e) {
+    if (!hero_mode()) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) {
+        s_hold_repeats = 0;
+        s_hold_done = false;
+    } else if (code == LV_EVENT_LONG_PRESSED_REPEAT && !s_hold_done) {
+        if (++s_hold_repeats >= PASS_HOLD_REPEATS) {
+            s_hold_done = true;
+            hero_pass_turn();
+        }
+    }
+}
+#endif
+
 static void player_long_press_cb(lv_event_t *e) {
 #if defined(BOARD_WAVESHARE_S3)
-    if (hero_mode()) return;   /* a tap opens the counters screen instead */
+    if (hero_mode()) {   /* a tap opens the counters screen; a 1 s hold passes the turn */
+        haptic_play(HAPTIC_CLICK);
+        return;
+    }
 #endif
     uint8_t idx = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
     /* Opens the poison/energy/commander-damage detail view for this
@@ -436,6 +565,8 @@ static void build_player_widget(uint8_t idx) {
         lv_obj_align(cont, LV_ALIGN_CENTER, 0, 0);
         s_hero_disc = cont;
         lv_obj_add_event_cb(cont, hero_tap_cb, LV_EVENT_SHORT_CLICKED, nullptr);
+        lv_obj_add_event_cb(cont, hero_hold_cb, LV_EVENT_PRESSED, nullptr);
+        lv_obj_add_event_cb(cont, hero_hold_cb, LV_EVENT_LONG_PRESSED_REPEAT, nullptr);
         /* Let taps on the number fall through to the disc. */
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
 
@@ -492,6 +623,9 @@ static void encoder_handler(input_encoder_event_t evt, int16_t data) {
 
     switch (evt) {
         case INPUT_ENC_TURN:
+#if defined(BOARD_WAVESHARE_S3)
+            hero_hide_toast();
+#endif
             app_state_adjust_life(g_game.selected_player, data);
             counter_screen_refresh();
             break;
@@ -536,6 +670,10 @@ void counter_screen_create_anim(lv_scr_load_anim_t anim) {
     s_hero_title = nullptr;
     s_delta_label = nullptr;
     s_watermark = nullptr;
+    s_toast = nullptr;
+    s_toast_l1 = nullptr;
+    s_toast_l2 = nullptr;
+    s_toast_l3 = nullptr;
     if (g_game.player_count == 1) {
         /* Life ring hugging the round bezel; drawn before the player
          * widget so the inner disc sits on top of its inner edge. */
@@ -564,6 +702,39 @@ void counter_screen_create_anim(lv_scr_load_anim_t anim) {
     for (uint8_t i = 0; i < g_game.player_count; i++) {
         build_player_widget(i);
     }
+
+#if defined(BOARD_WAVESHARE_S3)
+    if (g_game.player_count == 1) {
+        /* Turn toast over the top of the disc (the +/- badge at the bottom
+         * stays visible). Built last so it sits above the disc. */
+        lv_obj_t *toast = lv_obj_create(s_screen);
+        lv_obj_remove_style_all(toast);
+        lv_obj_set_size(toast, 210, 86);
+        lv_obj_align(toast, LV_ALIGN_CENTER, 0, -96);
+        lv_obj_set_style_radius(toast, 22, 0);
+        lv_obj_set_style_bg_color(toast, THEME_PANEL, 0);
+        lv_obj_set_style_bg_opa(toast, LV_OPA_90, 0);
+        lv_obj_set_style_border_color(toast, theme_accent(), 0);
+        lv_obj_set_style_border_width(toast, 2, 0);
+        lv_obj_clear_flag(toast, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(toast, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(toast, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(toast, hero_toast_tap_cb, LV_EVENT_SHORT_CLICKED, nullptr);
+        s_toast_l1 = lv_label_create(toast);
+        lv_obj_set_style_text_font(s_toast_l1, &font_bold_24, 0);
+        lv_obj_set_style_text_color(s_toast_l1, theme_accent(), 0);
+        lv_obj_align(s_toast_l1, LV_ALIGN_TOP_MID, 0, 8);
+        s_toast_l2 = lv_label_create(toast);
+        lv_obj_set_style_text_font(s_toast_l2, &lv_font_montserrat_16, 0);
+        lv_obj_align(s_toast_l2, LV_ALIGN_TOP_MID, 0, 38);
+        s_toast_l3 = lv_label_create(toast);
+        lv_obj_set_style_text_font(s_toast_l3, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(s_toast_l3, THEME_LIFE_TEXT, 0);
+        lv_obj_align(s_toast_l3, LV_ALIGN_TOP_MID, 0, 60);
+        s_toast = toast;
+    }
+#endif
 
     /* Swipe left anywhere on the background to reach the menu screen (d20
      * roller, settings, extra-counter toggles now live there). */
@@ -637,6 +808,11 @@ static void counter_teardown(bool delete_screen) {
     s_delta_label = nullptr;
     s_watermark = nullptr;
     if (s_delta_timer) lv_timer_pause(s_delta_timer);
+    s_toast = nullptr;
+    s_toast_l1 = nullptr;
+    s_toast_l2 = nullptr;
+    s_toast_l3 = nullptr;
+    if (s_toast_timer) lv_timer_pause(s_toast_timer);
 #endif
 }
 
