@@ -6,32 +6,71 @@ note what's off.
 
 ## 0. Tools (once)
 
-PlatformIO and esptool, from PowerShell:
+### Mac
+
+Open Terminal. If Homebrew isn't installed, install it from https://brew.sh
+first (it also sets up git). Then:
+
+    brew install platformio esptool
+    git clone https://github.com/cr1eall1/life-dial.git
+    cd life-dial
+
+The board's ESP32-S3 uses its own USB port, so the Mac needs no driver.
+Use a USB-C cable that carries data (some charge-only cables don't).
+
+### Windows
+
+From PowerShell:
 
     python -m pip install --user platformio esptool
 
 Builds take ~5 minutes the first time (toolchain download), ~2 after.
 
-## 1. Back up the stock firmware
+## 1. Find the port and back up the stock firmware
 
 The USB-C port reaches one chip at a time; flipping the plug switches
 between the ESP32-S3 (the life counter) and the ESP32-U4 (audio chip).
-Plug in, find the port in Device Manager (Ports -> COMx), then:
 
-    python -m esptool --port COMx --chip esp32s3 read_flash 0 0x1000000 s3-stock.bin
+- **Mac:** plug in, then `ls /dev/cu.usbmodem*`. The S3 shows up as
+  something like `/dev/cu.usbmodem1101`. Use that wherever PORT appears.
+- **Windows:** Device Manager -> Ports -> COMx. Use that as PORT.
 
+Back up Waveshare's demo before flashing anything (takes a minute or two):
+
+    esptool --port PORT --chip esp32s3 read_flash 0 0x1000000 s3-stock.bin
+
+On Windows, or with an older esptool, the command is
+`python -m esptool` or `esptool.py` instead of `esptool`.
 If it says "wrong chip", flip the plug. Keep the .bin; writing it back
 with `write_flash 0 s3-stock.bin` restores Waveshare's demo.
 
 ## 2. Flash
 
-    cd life-dial
-    python -m platformio run -e waveshare_s3 -t upload
-    python -m platformio device monitor
+From the `life-dial` folder:
+
+    pio run -e waveshare_s3 -t upload --upload-port PORT
+    pio device monitor --port PORT
+
+(Windows: `python -m platformio` in place of `pio`.)
+
+If the upload can't connect, hold the BOOT button, plug the cable in (or
+tap RESET while holding BOOT), let go, and run the upload again. After a
+BOOT-mode upload, unplug and replug (or tap RESET) to start the firmware.
+On a Mac the port name can change after a reset, so rerun the `ls`.
 
 The monitor should show the boot banner, then
 `[haptic] DRV2605 found, device id 3` (or 7), then a heartbeat every
-second with the battery reading.
+second with the battery reading. Ctrl+C leaves the monitor.
+
+### Pins
+
+`boards/board_config.h` pins were checked on Dec 20 against two
+independent projects for this board (VolosR's Knob18Meters, based on
+Waveshare's demo code, and muness/roon-knob): display QSPI 13 (clock),
+15-18 (data), 14 (CS), 21 (reset), 47 (backlight); touch I2C 11/12 at
+0x15, reset 10; encoder A 8, B 7; DRV2605 at 0x5A on the touch bus;
+battery on GPIO1 with a 2x divider. Waveshare's own schematic wasn't
+reachable for a direct check, so the board itself is the final word.
 
 ## 3. Check, in order
 
