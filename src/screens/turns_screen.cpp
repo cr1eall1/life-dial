@@ -9,6 +9,7 @@
 #include "../haptic.h"
 #include "../input_driver.h"
 #include "../life_history.h"
+#include "../net/dial_link.h"
 #include <stdio.h>
 
 typedef enum {
@@ -122,7 +123,7 @@ static void refresh() {
             row_value_text(r, buf, sizeof(buf));
             lv_label_set_text(r.value, buf);
         }
-        bool dim = (r.kind == R_UNDO && !turns_can_undo());
+        bool dim = (r.kind == R_UNDO && !tc_can_undo());
         dial_row_style(r.row, i == s_selected, dim);
     }
 }
@@ -140,20 +141,20 @@ static void step_value(const trow_t &r, int dir) {
     switch (r.kind) {
         case R_TABLE: {
             int v = (int)n + dir;
-            if (v < 2) v = 2;
+            if (v < (int)tc_min_table_size()) v = tc_min_table_size();
             if (v > TURN_MAX_SEATS) v = TURN_MAX_SEATS;
             if (v != n) {
-                turns_set_table_size(g_game, (uint8_t)v);
+                tc_set_table_size((uint8_t)v);
                 schedule_rebuild();   /* the OUT rows follow the table size */
                 return;
             }
             break;
         }
         case R_FIRST:
-            g_turns.first = (uint8_t)((g_turns.first + n + dir) % n);
+            tc_set_first((uint8_t)((g_turns.first + n + dir) % n));
             break;
         case R_OUT:
-            turns_set_seat_out(r.seat, !g_turns.seat_out[r.seat]);
+            tc_set_seat_out(r.seat, !g_turns.seat_out[r.seat]);
             break;
         default:
             return;
@@ -182,12 +183,18 @@ static void after_turn_change(int16_t life_before, const turn_report_t &r, bool 
     }
 }
 
+/* Linked dials: the host does it, and the result arrives through
+ * turns_screen_link_update(). */
+static void sent_to_host() {
+    haptic_play(HAPTIC_CLICK);
+    foot_result("SENT", THEME_LIFE_TEXT);
+}
+
 static void do_go() {
     int16_t before = g_game.players[0].life;
     turn_report_t r;
     bool was_started = turns_started();
-    if (was_started) turns_pass(g_game, &r);
-    else turns_start(g_game, g_turns.first, &r);
+    if (!tc_go(&r)) { sent_to_host(); return; }
     if (!was_started) schedule_rebuild();   /* START becomes PASS TURN, FIRST goes away */
     else refresh();
     after_turn_change(before, r, false);
@@ -197,7 +204,10 @@ static void do_undo() {
     int16_t before = g_game.players[0].life;
     turn_report_t r;
     bool was_started = turns_started();
-    if (!turns_undo(g_game, &r)) return;
+    if (!tc_undo(&r)) {
+        if (dial_link_active() && !dial_link_is_host() && tc_can_undo()) sent_to_host();
+        return;
+    }
     if (was_started != turns_started()) schedule_rebuild();
     else refresh();
     after_turn_change(before, r, true);
@@ -236,7 +246,7 @@ static void row_hold_cb(lv_event_t *e) {
     if (!s_screen) return;
     uint8_t idx = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
     if (idx >= s_count || s_rows[idx].kind != R_STOP) return;
-    turns_stop(g_game);
+    tc_stop();
     schedule_rebuild();
     haptic_play(HAPTIC_CLICK);
     foot_result("STOPPED - UNDO TO RESUME", THEME_LIFE_TEXT);
@@ -298,6 +308,7 @@ static void build_rows() {
         uint8_t n = turns_seat_count(g_game);
         if (n >= 3) {
             for (uint8_t s = 1; s < n; s++) {
+                if (dial_link_seat_life(s, nullptr)) continue;   /* its own dial says if it's out */
                 char name[8];
                 seat_name(s, name, sizeof(name));
                 add_row(R_OUT, s, name, true, lv_color_hex(0xff8a3d));
@@ -343,4 +354,21 @@ void turns_screen_release() {
         s_rows[i].value = nullptr;
     }
     s_count = 0;
+}
+
+void turns_screen_link_update(const turn_report_t *ev, bool undo) {
+    if (!s_screen) return;
+    schedule_rebuild();
+    if (!ev) return;
+    char msg[64];
+    turns_describe_report(g_game, *ev, msg, sizeof(msg));
+    if (undo) {
+        haptic_play(HAPTIC_CLICK);
+        foot_result(msg[0] ? msg : "UNDONE", THEME_LIFE_TEXT);
+    } else {
+        if (ev->fired) haptic_play2(HAPTIC_DOUBLE_CLICK, HAPTIC_BUZZ);
+        else haptic_play(HAPTIC_DOUBLE_CLICK);
+        if (msg[0]) foot_result(msg, ev->untracked_mask ? THEME_LIFE_HURT : THEME_LIFE_TEXT);
+        else s_foot_busy = false;
+    }
 }

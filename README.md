@@ -68,9 +68,35 @@ seconds after it stops changing, and restored when the dial turns back
 on. New Game clears the turn and the triggers.
 
 Haptics use the board's DRV2605 vibration driver, which shares the touch
-I2C bus (see `src/haptic.*`). Two-dial sync of turns and triggers isn't
-built yet: on this board table sync is off, and each dial tracks its own
-player.
+I2C bus (see `src/haptic.*`).
+
+### Linking dials (multi-dial branch, untested on hardware)
+
+Up to four knob dials can share one table: one turn order, one set of
+triggers, and each dial shows the others' life over its title
+(`OPP 38`, or `O1 38  O2 40` at a bigger table). Swipe down for the menu,
+then **LINK DIALS**:
+
+1. On the first dial, **Host a table**. It becomes seat 1.
+2. On each other dial, **Join a table**, wait a second, tap **Refresh**,
+   then tap the table (`TABLE 3F2A - 1 DIAL`). Join going around the table
+   from the host: seats are given in join order, and turn order follows
+   seats. A joined dial jumps back to its life screen.
+3. Play as usual. Any dial can pass the turn (hold the disc) or undo (tap
+   the toast); every dial gets the toast and buzz, and each dial applies
+   the triggers' life changes to its own player. Triggers can be added or
+   edited on any dial. A knocked-out dial drops out of the turn order by
+   itself; seats with no dial keep the IN/OUT switch on the Turns screen.
+4. **Leave table** / **Stop hosting** in the same menu turns the radio
+   back off (the link uses the Wi-Fi radio, so a linked dial's battery
+   runs down faster).
+
+Each dial still sees itself as YOU: OPP 1 is the next player after you in
+turn order, on every dial. The host runs the turn engine; the others send
+it their commands and repeat them until the host confirms (ESP-NOW can
+drop packets). New Game on the host clears the table's turns and
+triggers; each player resets their own life. The protocol is in
+`src/net/dial_link.*`, checked by `tools/dial_link_test/`.
 
 ## Hardware you'll need
 

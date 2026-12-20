@@ -6,6 +6,7 @@
 #pragma once
 
 #include <lvgl.h>
+#include "../turns.h"
 
 /* Duration of the sideways slide between the knob's one-player screens. */
 #define SCREEN_SLIDE_MS 250
@@ -30,3 +31,7 @@ void counter_screen_refresh();
  * layout, it does a full safe rebuild (new screen created and loaded,
  * then the old one async-deleted) instead. */
 void counter_screen_rebuild_if_active();
+
+/* Linked dials (net/dial_link): redraw after the shared table changed.
+ * `ev` is a turn passed (or undone, `undo`) on any dial: buzz and toast. */
+void counter_screen_link_update(const turn_report_t *ev, bool undo);

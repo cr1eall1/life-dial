@@ -16,6 +16,7 @@
 #include "../turns.h"
 #include "../haptic.h"
 #include "../ui/dial_ui.h"
+#include "../net/dial_link.h"
 #include "board_config.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -80,6 +81,7 @@ static lv_obj_t *s_toast = nullptr;
 static lv_obj_t *s_toast_l1 = nullptr;
 static lv_obj_t *s_toast_l2 = nullptr;
 static lv_obj_t *s_toast_l3 = nullptr;
+static lv_obj_t *s_opp_label = nullptr;   /* linked dials: the other players' life */
 static lv_timer_t *s_toast_timer = nullptr;
 
 static bool hero_mode() {
@@ -220,8 +222,37 @@ static void hero_show_toast(const turn_report_t &r) {
     lv_timer_resume(s_toast_timer);
 }
 
+/* Linked dials: "OPP 38" (2 players) or "O1 38  O2 40" over the title,
+ * OUT for a knocked-out seat. Hidden when no other dial is linked. */
+static void hero_update_opponents() {
+    if (!s_opp_label) return;
+    char buf[40];
+    size_t n = 0;
+    buf[0] = '\0';
+    const uint8_t seats = turns_seat_count(g_game);
+    for (uint8_t s = 1; s < seats && n < sizeof(buf); s++) {
+        int16_t life;
+        if (!dial_link_seat_life(s, &life)) continue;
+        char name[6];
+        if (seats == 2) snprintf(name, sizeof(name), "OPP");
+        else snprintf(name, sizeof(name), "O%u", (unsigned)s);
+        if (turns_seat_out(g_game, s)) {
+            n += (size_t)snprintf(buf + n, sizeof(buf) - n, "%s%s OUT", n ? "  " : "", name);
+        } else {
+            n += (size_t)snprintf(buf + n, sizeof(buf) - n, "%s%s %d", n ? "  " : "", name, (int)life);
+        }
+    }
+    if (buf[0]) {
+        lv_label_set_text(s_opp_label, buf);
+        lv_obj_clear_flag(s_opp_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_opp_label, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void hero_update(int16_t life) {
     hero_update_turn_title();
+    hero_update_opponents();
     lv_color_t c = hero_life_color(life);
     int16_t start = g_game.starting_life > 0 ? g_game.starting_life : DEFAULT_START_LIFE;
 
@@ -306,7 +337,7 @@ static void update_status_badge(uint8_t i) {
     if (g_game.track_experience && g_game.players[i].experience > 0) {
         len += snprintf(buf + len, sizeof(buf) - len, "X%d", g_game.players[i].experience);
     }
-    while (len > 0 && buf[len - 1] == ' ') buf[--len] = ' ';
+    while (len > 0 && buf[len - 1] == ' ') buf[--len] = '\0';
     lv_label_set_text(s_status_labels[i], buf);
 }
 
@@ -378,7 +409,12 @@ static void hero_pass_turn() {
         return;
     }
     turn_report_t r;
-    turns_pass(g_game, &r);
+    if (!tc_go(&r)) {
+        /* Linked: the host passes the turn, and the result comes back
+         * through counter_screen_link_update() a moment later. */
+        haptic_play(HAPTIC_CLICK);
+        return;
+    }
     counter_screen_refresh();   /* the +/- badge shows and logs this dial's change */
     if (r.fired) haptic_play2(HAPTIC_DOUBLE_CLICK, HAPTIC_BUZZ);
     else haptic_play(HAPTIC_DOUBLE_CLICK);
@@ -389,7 +425,7 @@ static void hero_toast_tap_cb(lv_event_t *e) {
     (void)e;
     if (!s_screen || dial_was_swipe()) return;
     turn_report_t r;
-    if (turns_undo(g_game, &r)) {
+    if (tc_undo(&r)) {
         counter_screen_refresh();
         haptic_play(HAPTIC_CLICK);
     }
@@ -674,6 +710,7 @@ void counter_screen_create_anim(lv_scr_load_anim_t anim) {
     s_toast_l1 = nullptr;
     s_toast_l2 = nullptr;
     s_toast_l3 = nullptr;
+    s_opp_label = nullptr;
     if (g_game.player_count == 1) {
         /* Life ring hugging the round bezel; drawn before the player
          * widget so the inner disc sits on top of its inner edge. */
@@ -705,6 +742,15 @@ void counter_screen_create_anim(lv_scr_load_anim_t anim) {
 
 #if defined(BOARD_WAVESHARE_S3)
     if (g_game.player_count == 1) {
+        /* Other linked dials' life, above the title. */
+        s_opp_label = lv_label_create(s_screen);
+        lv_obj_set_style_text_font(s_opp_label, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(s_opp_label, THEME_LIFE_TEXT, 0);
+        lv_obj_set_style_text_opa(s_opp_label, LV_OPA_80, 0);
+        lv_obj_align(s_opp_label, LV_ALIGN_CENTER, 0, -130);
+        lv_obj_add_flag(s_opp_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_opp_label, LV_OBJ_FLAG_GESTURE_BUBBLE);
+
         /* Turn toast over the top of the disc (the +/- badge at the bottom
          * stays visible). Built last so it sits above the disc. */
         lv_obj_t *toast = lv_obj_create(s_screen);
@@ -812,7 +858,27 @@ static void counter_teardown(bool delete_screen) {
     s_toast_l1 = nullptr;
     s_toast_l2 = nullptr;
     s_toast_l3 = nullptr;
+    s_opp_label = nullptr;
     if (s_toast_timer) lv_timer_pause(s_toast_timer);
+#endif
+}
+
+void counter_screen_link_update(const turn_report_t *ev, bool undo) {
+    if (!s_screen) return;
+    counter_screen_refresh();
+#if defined(BOARD_WAVESHARE_S3)
+    if (!ev || !hero_mode()) return;
+    if (undo) {
+        haptic_play(HAPTIC_CLICK);
+        hero_hide_toast();
+    } else {
+        if (ev->fired) haptic_play2(HAPTIC_DOUBLE_CLICK, HAPTIC_BUZZ);
+        else haptic_play(HAPTIC_DOUBLE_CLICK);
+        hero_show_toast(*ev);
+    }
+#else
+    (void)ev;
+    (void)undo;
 #endif
 }
 

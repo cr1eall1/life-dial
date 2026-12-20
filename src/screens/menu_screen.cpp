@@ -14,6 +14,7 @@
 #include "../led_colors.h"
 #include "../display_driver.h"
 #include "../net/table_sync.h"
+#include "../net/dial_link.h"
 #include "board_config.h"
 #include <stdio.h>
 
@@ -281,6 +282,22 @@ static void leave_btn_cb(lv_event_t *e) {
     table_sync_leave();
     rebuild_self();
 }
+
+#if defined(BOARD_WAVESHARE_S3)
+/* ---- Link dials (net/dial_link) ----
+ * Same pattern as the table sync buttons above: poke the link, then
+ * rebuild this screen to show where it stands. A successful join jumps
+ * to the life screen on its own. */
+static void link_host_cb(lv_event_t *e) { (void)e; dial_link_host_start(); rebuild_self(); }
+static void link_scan_cb(lv_event_t *e) { (void)e; dial_link_scan_start(); rebuild_self(); }
+static void link_refresh_cb(lv_event_t *e) { (void)e; rebuild_self(); }
+static void link_stop_cb(lv_event_t *e) { (void)e; dial_link_stop(); rebuild_self(); }
+static void link_join_cb(lv_event_t *e) {
+    uint8_t idx = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    dial_link_join(idx);
+    rebuild_self();
+}
+#endif
 
 /* ---- small layout helpers ---- */
 
@@ -573,6 +590,70 @@ void menu_screen_create() {
             case SYNC_STATUS_JOINED:
             case SYNC_STATUS_JOIN_LOST:
                 action_button(s_screen, "Leave Table", leave_btn_cb);
+                break;
+        }
+    }
+#endif
+
+#if defined(BOARD_WAVESHARE_S3)
+    section_label(s_screen, "LINK DIALS");
+    {
+        char buf[40];
+        link_status_t ls = dial_link_status();
+        switch (ls) {
+            case LINK_HOSTING:
+                snprintf(buf, sizeof(buf), "Hosting: %u dials, you're seat 1", (unsigned)dial_link_dial_count());
+                break;
+            case LINK_SCANNING:
+                snprintf(buf, sizeof(buf), "%s", dial_link_found_count() ? "Tap a table to join" : "Looking for tables...");
+                break;
+            case LINK_JOINING:  snprintf(buf, sizeof(buf), "Joining..."); break;
+            case LINK_JOINED:
+                snprintf(buf, sizeof(buf), "Linked: seat %u of %u", (unsigned)(dial_link_my_table_seat() + 1),
+                         (unsigned)turns_seat_count(g_game));
+                break;
+            case LINK_LOST:     snprintf(buf, sizeof(buf), "Can't hear the host"); break;
+            case LINK_FULL:     snprintf(buf, sizeof(buf), "That table is full"); break;
+            case LINK_OFF:
+            default:            snprintf(buf, sizeof(buf), "Not linked"); break;
+        }
+        lv_obj_t *lbl = lv_label_create(s_screen);
+        lv_label_set_text(lbl, buf);
+        lv_obj_set_style_text_color(lbl, THEME_LIFE_TEXT, 0);
+        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, 0);
+
+        switch (ls) {
+            case LINK_OFF:
+            case LINK_FULL:
+                action_button(s_screen, "Host a table", link_host_cb);
+                action_button(s_screen, "Join a table", link_scan_cb);
+                break;
+            case LINK_HOSTING:
+                action_button(s_screen, "Refresh", link_refresh_cb);
+                action_button(s_screen, "Stop hosting", link_stop_cb);
+                break;
+            case LINK_SCANNING:
+                for (uint8_t i = 0; i < dial_link_found_count(); i++) {
+                    char label[32];
+                    dial_link_found_label(i, label, sizeof(label));
+                    lv_obj_t *btn = lv_btn_create(s_screen);
+                    lv_obj_set_size(btn, 200, 34);
+                    lv_obj_set_style_bg_color(btn, THEME_PANEL, 0);
+                    lv_obj_add_event_cb(btn, link_join_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+                    lv_obj_t *bl = lv_label_create(btn);
+                    lv_label_set_text(bl, label);
+                    lv_obj_set_style_text_font(bl, &lv_font_montserrat_14, 0);
+                    lv_obj_center(bl);
+                }
+                action_button(s_screen, "Refresh", link_refresh_cb);
+                action_button(s_screen, "Cancel", link_stop_cb);
+                break;
+            case LINK_JOINING:
+                action_button(s_screen, "Cancel", link_stop_cb);
+                break;
+            case LINK_JOINED:
+            case LINK_LOST:
+                action_button(s_screen, "Leave table", link_stop_cb);
                 break;
         }
     }

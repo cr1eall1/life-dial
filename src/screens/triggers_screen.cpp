@@ -8,6 +8,7 @@
 #include "../turns.h"
 #include "../haptic.h"
 #include "../input_driver.h"
+#include "../net/dial_link.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -256,8 +257,8 @@ static void row_click_cb(lv_event_t *e) {
             s_edit.used = 1;
             s_edit.enabled = 1;      /* saving switches it (back) on */
             int8_t slot = s_edit_slot;
-            if (slot >= 0) turns_update_trigger((uint8_t)slot, s_edit);
-            else slot = turns_add_trigger(s_edit);
+            if (slot >= 0) tc_update_trigger((uint8_t)slot, s_edit);
+            else slot = tc_add_trigger(s_edit);   /* -1 when a linked host adds it */
             haptic_play(HAPTIC_CLICK);
             back_to_list(slot >= 0 ? (uint8_t)slot : ROW_ADD);
             return;
@@ -291,16 +292,14 @@ static void row_hold_cb(lv_event_t *e) {
 
     if (s_mode == TM_LIST) {
         if (kind == ROW_ADD) return;
-        trigger_t &t = g_turns.triggers[kind];
-        t.enabled = !t.enabled;
-        if (t.enabled && t.turns_left == 0) t.turns_left = 1;   /* an expired one gets one more */
+        tc_toggle_trigger(kind);   /* an expired one switched on gets one more firing */
         haptic_play(HAPTIC_CLICK);
         s_keep_kind = kind;
         schedule_rebuild();
         return;
     }
     if (kind == E_DELETE && s_edit_slot >= 0) {
-        turns_remove_trigger((uint8_t)s_edit_slot);
+        tc_remove_trigger((uint8_t)s_edit_slot);
         haptic_play(HAPTIC_DOUBLE_CLICK);
         back_to_list(ROW_ADD);
     }
@@ -438,4 +437,9 @@ void triggers_screen_release() {
         s_rows[i].value = nullptr;
     }
     s_count = 0;
+}
+
+void triggers_screen_link_update() {
+    /* Redraw the list; an edit in progress is left alone. */
+    if (s_screen && s_mode == TM_LIST) schedule_rebuild();
 }

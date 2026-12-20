@@ -14,6 +14,7 @@
 #include "haptic.h"
 #include "game_save.h"
 #include "net/table_sync.h"
+#include "net/dial_link.h"
 #include "screens/counter_screen.h"
 #include "screens/setup_screen.h"
 #include "board_config.h"
@@ -113,6 +114,7 @@ void loop() {
     backlight_poll();
     battery_poll();
 #if defined(BOARD_WAVESHARE_S3)
+    dial_link_poll();   /* no-op unless hosting or joined */
     game_save_poll();
 #endif
 

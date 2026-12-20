@@ -100,9 +100,38 @@ reachable for a direct check, so the board itself is the final word.
       `[save] game saved` and `[save] restored game`.)
 - [ ] **Battery**: unplug; the menu's battery bar reads something sane.
 
-## 4. Later
+## 4. Two dials (multi-dial-sync branch)
 
-- Second board, then two-dial sync of turns and triggers (table sync is
-  off on this board today).
+Needs a second board. On each board, from the `life-dial` folder:
+
+    git fetch
+    git checkout multi-dial-sync
+    pio run -e waveshare_s3 -t upload --upload-port PORT
+
+The build alone (`pio run -e waveshare_s3`, no board plugged in) is
+worth running first: this branch has only been compile-checked against
+LVGL with stand-in ESP32 headers, never built with the real toolchain.
+
+Then, with both on:
+
+- [ ] Dial A: menu -> LINK DIALS -> **Host a table**. Monitor shows
+      `[link] radio on` and `[link] hosting table ...`.
+- [ ] Dial B: **Join a table**, **Refresh**, tap the table. B returns to
+      its life screen; A's monitor shows `[link] dial joined as seat 2`.
+- [ ] Turn B's knob: A shows `OPP` and B's life over its title within a
+      second, and the other way round.
+- [ ] Hold A's disc to start turns: both dials show the turn and buzz.
+- [ ] On B add PRESET "LOSE 1 MY UPKEEP" and save: it shows on A's
+      trigger list as OPP 1's. Pass to B: B loses 1, A's toast says
+      `OPP 1 -1`. Tap the toast on either dial: the life comes back.
+- [ ] Walk B out of range for 5 s: its menu says "Can't hear the host";
+      back in range it catches up without double-applying anything.
+- [ ] **Leave table** on B, **Stop hosting** on A: `[link] radio off`.
+
+If the knob board's CPU scaling and the radio don't get along (resets or
+the link dropping while idle), say so: the fix is keeping the CPU at full
+speed while linked.
+
+## 5. Later
 - Optional: `tools/u4_sleep` puts the audio chip to sleep for battery
   life (back up its flash first; steps in its platformio.ini).

@@ -12,7 +12,8 @@ typedef struct {
     uint8_t active;
     uint8_t fired_mask;     /* bit = trigger slot that fired */
     uint8_t expired_mask;   /* bit = trigger slot switched off because it ran out */
-    int16_t applied[TURN_MAX_SEATS];
+    int16_t applied[TURN_MAX_SEATS];   /* life moved on seats this device tracks */
+    int16_t moved[TURN_MAX_SEATS];     /* life moved on every seat (for linked dials) */
 } undo_entry_t;
 
 static undo_entry_t s_undo[TURN_UNDO_DEPTH];
@@ -158,6 +159,7 @@ static void fire(game_state_t &g, uint8_t phase, turn_report_t &r, undo_entry_t 
                 if (outm & (1u << s)) continue;
                 if (!hits(fx.target, s, t.owner, active)) continue;
                 r.seat_delta[s] += amount;
+                u.moved[s] += amount;
                 if (turns_seat_tracked(g, s)) {
                     g.players[s].life += amount;
                     u.applied[s] += amount;
@@ -262,9 +264,12 @@ bool turns_undo(game_state_t &g, turn_report_t *out) {
         if (u.expired_mask & bit) t.enabled = 1;
     }
     for (uint8_t s = 0; s < TURN_MAX_SEATS; s++) {
-        if (u.applied[s] == 0) continue;
-        if (turns_seat_tracked(g, s)) g.players[s].life -= u.applied[s];
-        if (out) out->seat_delta[s] = -u.applied[s];
+        if (u.applied[s] != 0 && turns_seat_tracked(g, s)) g.players[s].life -= u.applied[s];
+        /* Every seat's give-back, so a linked dial can return its own. */
+        if (out && u.moved[s] != 0) {
+            out->seat_delta[s] = -u.moved[s];
+            if (!turns_seat_tracked(g, s)) out->untracked_mask |= (uint8_t)(1u << s);
+        }
     }
     return true;
 }

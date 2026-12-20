@@ -12,3 +12,6 @@
 void triggers_screen_create();
 /* Tear down without deleting (the next screen's load animation deletes it). */
 void triggers_screen_release();
+
+/* Linked dials (net/dial_link): the shared triggers changed. */
+void triggers_screen_link_update();

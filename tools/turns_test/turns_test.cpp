@@ -172,6 +172,8 @@ static void test_one_player_dial() {
     turns_undo(g, &r);                     /* gives back only what triggers moved */
     CHECK_EQ(g.players[0].life, 34);
     CHECK_EQ(r.seat_delta[0], -1);
+    CHECK_EQ(r.seat_delta[1], 3);          /* the opponent's give-back, for a linked dial */
+    CHECK_EQ(r.untracked_mask, 0x02);
     turns_undo(g, &r);
     CHECK_EQ(g.players[0].life, 37);       /* the manual -3 stays */
     CHECK_EQ(g_turns.number, 1);

@@ -1,5 +1,15 @@
 # Changelog
 
+## Multi-dial sync (branch multi-dial-sync, not yet run on hardware)
+
+- Link up to four knob dials over ESP-NOW from the menu (LINK DIALS):
+  one hosts, the rest join. Shared turn order, triggers and undo; each
+  dial shows the other dials' life and applies trigger changes to its
+  own player. Radio is off unless linked.
+- Turn undo now reports the life it gives back for every seat, so a
+  linked dial can return its own.
+- Host-side protocol checks in `tools/dial_link_test/`.
+
 ## Fork: turns, triggers and saved games (Waveshare knob)
 
 - Turn tracker: hold the life disc ~1 s to pass the turn; tap the toast to

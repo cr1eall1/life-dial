@@ -112,7 +112,9 @@ void turns_pass(game_state_t &g, turn_report_t *out);
 void turns_stop(game_state_t &g);
 bool turns_can_undo();
 /* Reverses the last start/pass/stop. `out` (optional) gets the life it
- * gave back, per seat. Returns false when there is nothing to undo. */
+ * gave back, per seat, including seats this device doesn't track (those
+ * are flagged in untracked_mask). Returns false when there is nothing to
+ * undo. */
 bool turns_undo(game_state_t &g, turn_report_t *out);
 void turns_clear_undo();
 
