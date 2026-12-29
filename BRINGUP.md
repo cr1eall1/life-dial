@@ -100,17 +100,16 @@ reachable for a direct check, so the board itself is the final word.
       `[save] game saved` and `[save] restored game`.)
 - [ ] **Battery**: unplug; the menu's battery bar reads something sane.
 
-## 4. Two dials (multi-dial-sync branch)
+## 4. Two dials
 
-Needs a second board. On each board, from the `life-dial` folder:
+Needs a second board. Flash each board from the `life-dial` folder:
 
-    git fetch
-    git checkout multi-dial-sync
+    git pull
     pio run -e waveshare_s3 -t upload --upload-port PORT
 
-The build alone (`pio run -e waveshare_s3`, no board plugged in) is
-worth running first: this branch has only been compile-checked against
-LVGL with stand-in ESP32 headers, never built with the real toolchain.
+First run on hardware (Dec 29, 2026): two boards linked, life, turns,
+a shared trigger and undo all worked. If esptool says "This chip is
+ESP32, not ESP32-S3", the plug reached the audio chip: flip it.
 
 Then, with both on:
 

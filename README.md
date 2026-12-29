@@ -70,7 +70,7 @@ on. New Game clears the turn and the triggers.
 Haptics use the board's DRV2605 vibration driver, which shares the touch
 I2C bus (see `src/haptic.*`).
 
-### Linking dials (multi-dial branch, untested on hardware)
+### Linking dials
 
 Up to four knob dials can share one table: one turn order, one set of
 triggers, and each dial shows the others' life over its title

@@ -1,6 +1,6 @@
 # Changelog
 
-## Multi-dial sync (branch multi-dial-sync, not yet run on hardware)
+## Multi-dial sync (tested on two knob boards Dec 29, 2026)
 
 - Link up to four knob dials over ESP-NOW from the menu (LINK DIALS):
   one hosts, the rest join. Shared turn order, triggers and undo; each
